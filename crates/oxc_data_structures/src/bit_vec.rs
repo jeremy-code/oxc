@@ -1,3 +1,46 @@
+/// Get the bit position of the `rank`th (0-indexed) 1 bit in `word`. `rank`
+/// must be less than `word.count_ones()`.
+///
+/// This implementation uses a combination of binary search and popcount
+/// similarly described in [González et al. (2005)][gonzalez2005]. The described
+/// algorithm used bytewise search for the final block since popcount then (in
+/// 2005) relied on tables. Native consumer-level popcount support occurred in
+/// 2008.
+///
+/// A different algorithm described by Vigna (2008) and implemented in Meta's
+/// [folly][folly] and [bsuccint-rs][bsuccint-rs] would do the equivalent in
+/// constant time, but requires a precomputed lookup table.
+///
+/// This could also be improved by using `arch::_pdep_u64(1u64 << rank, n).trailing_zeros()`
+/// when `target_arch = "x86_64"`, `target_feature = "bmi2"`.
+///
+/// [gonzalez2005]: https://users.dcc.uchile.cl/~gnavarro/ps/wea05.pdf
+/// [vigna2008]: https://vigna.di.unimi.it/ftp/papers/Broadword.pdf
+/// [folly]: https://github.com/meta/folly/blob/9f460f456a7854bf36542845a63448ddd470b64c/folly/compression/Select64.h#L69
+/// [bsuccint-rs]: https://github.com/beling/bsuccinct-rs/blob/10a057eec2663d83a32972781a6f4da740d2646e/bitm/src/rank_select/select.rs#L130
+#[inline]
+pub fn select_in_word(mut word: u64, mut rank: u32) -> u32 {
+    debug_assert!(rank < word.count_ones());
+
+    let mut pos = 0;
+    // Narrow down to the half of the word which contains the target bit
+    // log_2(64) = 6 comparisons
+    for width in [32, 16, 8, 4, 2, 1] {
+        // As noted in González et al. (2005), this is equivalent to the
+        // precomputed table: R_p[S,i] = popcount(S & (2^i - 1)).
+        let lower_half = word & ((1u64 << width) - 1);
+        let ones_in_lower_half = lower_half.count_ones();
+        if rank >= ones_in_lower_half {
+            rank -= ones_in_lower_half;
+            word >>= width;
+            pos += width;
+        } else {
+            word = lower_half;
+        }
+    }
+    pos
+}
+
 pub const WORD_BITS: usize = u64::BITS as usize;
 
 #[derive(Default, Debug, Clone)]
@@ -107,12 +150,10 @@ impl BitVec {
         loop {
             let ones = word.count_ones() as usize;
             if k < ones {
-                for _ in 0..k {
-                    word &= word - 1;
-                }
-                return (word_index * 64) + word.trailing_zeros() as usize;
+                // `k < count <= 64`, so cannot truncate
+                #[expect(clippy::cast_possible_truncation)]
+                return (word_index * 64) + select_in_word(word, k as u32) as usize;
             }
-
             k -= ones;
             word_index += 1;
             word = if ONES { !self.words[word_index] } else { self.words[word_index] };
