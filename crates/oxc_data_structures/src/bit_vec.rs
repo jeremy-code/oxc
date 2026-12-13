@@ -173,6 +173,26 @@ impl BitVec {
     pub fn heap_size_bytes(&self) -> usize {
         size_of_val(&*self.words)
     }
+
+    /// Count the consecutive set bits starting at bit `start_pos`. There must
+    /// be a index greater than `start_pos` that is 0, or this will panic.
+    #[inline]
+    pub fn get_negated_unary_bits(&self, start_pos: usize) -> usize {
+        let (mut word_index, bit_index) = (start_pos / WORD_BITS, start_pos % WORD_BITS);
+
+        let mut count = (self.word(word_index) >> bit_index).trailing_ones() as usize;
+        if count < WORD_BITS - bit_index {
+            return count;
+        }
+        loop {
+            word_index += 1;
+            let ones = self.word(word_index).trailing_ones() as usize;
+            count += ones;
+            if ones < WORD_BITS {
+                return count;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
