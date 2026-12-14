@@ -197,7 +197,7 @@ impl BitVec {
 
 #[cfg(test)]
 mod tests {
-    use super::BitVec;
+    use super::{BitVec, WORD_BITS};
 
     #[test]
     fn empty() {
@@ -205,6 +205,63 @@ mod tests {
         assert!(vec.is_empty());
         assert_eq!(vec.len(), 0);
         assert_eq!(vec.words(), []);
+    }
+
+    #[test]
+    fn new_creates_zeroed_words() {
+        let len = 192;
+        let vec = BitVec::new(len);
+        let word_count = len.div_ceil(WORD_BITS);
+
+        assert_eq!(vec.len(), len);
+        assert_eq!(vec.words().len(), word_count);
+        assert!(vec.words().iter().all(|&word| word == 0));
+        assert_eq!(vec.heap_size_bytes(), word_count * size_of::<u64>());
+    }
+
+    #[test]
+    fn set_and_unset_across_word_boundaries() {
+        let mut vec = BitVec::new(130);
+        let mut expected = vec![false; 130];
+        let positions = [0, 1, 31, 32, 63, 64, 65, 95, 127, 128, 129];
+
+        for &pos in &positions {
+            assert!(!vec.get(pos));
+            vec.set(pos);
+            expected[pos] = true;
+            assert!(vec.get(pos));
+            vec.set(pos);
+            assert!(vec.get(pos));
+        }
+        for &pos in positions.iter().step_by(2) {
+            vec.unset(pos);
+            expected[pos] = false;
+            assert!(!vec.get(pos));
+            vec.unset(pos);
+            assert!(!vec.get(pos));
+        }
+
+        for (pos, &expected) in expected.iter().enumerate() {
+            assert_eq!(vec.get(pos), expected, "bit position {pos}");
+        }
+    }
+
+    #[test]
+    fn set_bits_preserves_bits_outside_written_range() {
+        let mut vec = BitVec::new(130);
+
+        vec.set(30);
+        vec.set(95);
+        vec.set(129);
+        assert!(vec.get(30));
+        assert!(vec.get(95));
+        assert!(vec.get(129));
+
+        vec.set_bits(31, u64::MAX, 64);
+        for pos in 31..95 {
+            assert!(vec.get(pos), "bit position {pos}");
+        }
+        assert_eq!(vec.get_bits(31, 64), u64::MAX);
     }
 
     #[test]
