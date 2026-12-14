@@ -33,6 +33,7 @@ all = [
   "brands",
   "buffered_vec",
   "code_buffer",
+  "elias_fano",
   "fieldless_enum",
   "inline_string",
   "non_null",
@@ -50,6 +51,7 @@ brands = []
 buffered_vec = []
 code_buffer = ["assert_unchecked"]
 fieldless_enum = []
+elias_fano = []
 inline_string = ["assert_unchecked"]
 non_null = []
 rope = ["dep:ropey"]

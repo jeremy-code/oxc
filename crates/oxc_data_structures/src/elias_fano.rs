@@ -1,0 +1,257 @@
+//! Elias-Fano encoding of a sorted sequence of `u32` values.
+//!
+//! The bit arrays are [`BitVec`](crate::bit_vec::BitVec)s.
+//!
+//! Based on "[Quasi-Succint Indices][vigna2012]" by Sebastiano Vigna (2012).
+//! Equivalent to a classical Elias-Fano index, which the paper's addition of
+//! skip and forward pointers for constant time search/rank performance.
+//!
+//! [vigna2012]: https://arxiv.org/pdf/1206.4300
+//! [lecture-notes]: https://vigna.di.unimi.it/algoweb/EliasFano.pdf
+
+use crate::bit_vec::{BitVec, WORD_BITS, select_in_word};
+
+/// Distance between pointers or stride. Described in Vigna 2012 as quantum `q`
+/// (apparently, based on classical definition, meaning lowest quantity). Lower
+/// values make `select` and `rank` faster, but uses more memory.
+const QUANTUM: usize = 256;
+
+/// Max number of lower bits stored per value, `ℓ`. Ensures `1 <<
+/// lower_bit_count` is valid.
+const MAX_LOWER_BIT_COUNT: u32 = u32::BITS - 1;
+
+/// A sorted sequence of `u32` values, stored in Elias-Fano encoding.
+#[derive(Debug, Clone, Default)]
+pub struct EliasFano {
+    /// Number of values, `n`
+    len: usize,
+    /// Exclusive upper bound of the values, `u`: the largest value + 1. `0` if the sequence is empty.
+    /// `u64` as the largest value may be `u32::MAX`.
+    universe: u64,
+    /// Number of bits of each value stored in `lower_bits`, `ℓ`. At most [`MAX_LOWER_BIT_COUNT`].
+    lower_bit_count: u32,
+    /// Lowest `lower_bit_count` bits of each value, contiguously. `len * lower_bit_count` bits.
+    lower_bits: BitVec,
+    /// Rest of the bits of each value, as unary-coded gaps.
+    /// Has `len` one bits, and `max_upper + 1` zero bits (plus padding in the last word),
+    /// where `max_upper` is the upper bits of the largest value.
+    upper_bits: BitVec,
+    /// Bit position in `upper_bits` of the `k * QUANTUM`th one bit, for each `k`
+    forward_pointers: Box<[usize]>,
+    /// Bit position in `upper_bits` of the `k * QUANTUM`th zero bit, for each `k`
+    skip_pointers: Box<[usize]>,
+}
+
+impl EliasFano {
+    /// Create an [`EliasFano`] from a slice of values sorted in non-decreasing
+    /// order.
+    ///
+    /// Sortedness is only checked in debug. If `values` is not sorted, the
+    /// result is meaningless, or this may panic.
+    pub fn from_sorted(values: &[u32]) -> Self {
+        debug_assert!(values.is_sorted());
+
+        let len = values.len();
+        let Some(&max_value) = values.last() else {
+            return Self::default();
+        };
+
+        let universe = u64::from(max_value) + 1;
+        // `max(0, floor(log2(universe / len)))`
+        let lower_bit_count = if universe <= (len as u64) {
+            0
+        } else {
+            (universe / (len as u64)).ilog2().min(MAX_LOWER_BIT_COUNT)
+        };
+        let max_upper = (max_value >> lower_bit_count) as usize;
+
+        let mut lower_bits = BitVec::new(len * (lower_bit_count as usize));
+        // `len` ones, and one zero for each of the `max_upper + 1` possible upper bits values
+        let mut upper_bits = BitVec::new(len + max_upper + 1);
+        let mut forward_pointers = Vec::with_capacity(len.div_ceil(QUANTUM));
+
+        for (index, &value) in values.iter().enumerate() {
+            let pos = (value >> lower_bit_count) as usize + index;
+            upper_bits.set(pos);
+            lower_bits.set_bits(
+                index * (lower_bit_count as usize),
+                u64::from(value),
+                lower_bit_count as usize,
+            );
+
+            if index % QUANTUM == 0 {
+                forward_pointers.push(pos);
+            }
+        }
+        debug_assert_eq!(forward_pointers.len(), len.div_ceil(QUANTUM));
+
+        // Zero bit for upper bits value `h` is the `h`th zero bit of `upper_bits` (0-indexed), as it
+        // comes after exactly `h` other zero bits. Record every `QUANTUM`th, by walking the words.
+        // (Zero bits past the final bucket's zero are padding: ignore them.)
+        let mut skip_pointers = Vec::with_capacity((max_upper + 1).div_ceil(QUANTUM));
+        let mut zeros_count = 0;
+        let mut next_target = 0;
+        for (word_index, &word) in upper_bits.words().iter().enumerate() {
+            let negated_word = !word;
+            let zeros_in_word = negated_word.count_ones() as usize;
+            while next_target <= max_upper && next_target < zeros_count + zeros_in_word {
+                // `next_target - zeros_count < zeros_in_word <= 64`, so cannot truncate
+                #[expect(clippy::cast_possible_truncation)]
+                let bit = select_in_word(negated_word, (next_target - zeros_count) as u32) as usize;
+                skip_pointers.push(word_index * WORD_BITS + bit);
+                next_target += QUANTUM;
+            }
+            zeros_count += zeros_in_word;
+        }
+        debug_assert_eq!(skip_pointers.len(), (max_upper + 1).div_ceil(QUANTUM));
+
+        Self {
+            len,
+            universe,
+            lower_bit_count,
+            lower_bits,
+            upper_bits,
+            forward_pointers: forward_pointers.into_boxed_slice(),
+            skip_pointers: skip_pointers.into_boxed_slice(),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Get the `index`th smallest value (0-indexed).
+    ///
+    /// # Panics
+    /// Panics if `index >= self.len()`.
+    #[expect(clippy::cast_possible_truncation)]
+    pub fn select(&self, index: usize) -> u32 {
+        assert!(
+            index < self.len,
+            "index out of bounds: the len is {} but the index is {index}",
+            self.len
+        );
+
+        let pos = self.select1(index);
+        // Truncation is not possible. Upper bits are at most `last >> lower_bit_count`
+        let upper = (pos - index) as u32;
+        // Shift cannot overflow, as `upper << lower_bit_count <= last`
+        (upper << self.lower_bit_count) | self.lower(index) as u32
+    }
+
+    /// Get the number of values which are less than or equal to `x`.
+    ///
+    /// Equivalent to `values.partition_point(|&value| value <= x)`, where
+    /// `values` is the slice the [`EliasFano`] was created from.
+    ///
+    /// Equivalent to "next geq" operation (Vigna 2012, section 4), expressed as a
+    /// count: jump to the start of the bucket for `x`'s upper bits with a skip
+    /// pointer, then binary search the lower bits within the bucket.
+    pub fn rank(&self, x: u32) -> usize {
+        if u64::from(x) + 1 >= self.universe {
+            return self.len;
+        }
+
+        // `x < last`, so `x >> lower_bit_count <= max_upper`.
+        // The bucket for these upper bits ends with a zero bit in `upper_bits`, so it exists.
+        let bucket = (x >> self.lower_bit_count) as usize;
+
+        // Values with smaller upper bits are all less than `x`.
+        // Bucket `n` is the run of one bits after the zero bit for upper bits `n - 1`.
+        let (values_before_bucket, bucket_start_bit) = if bucket == 0 {
+            (0, 0)
+        } else {
+            let zero_position = self.select0(bucket - 1);
+            (zero_position - (bucket - 1), zero_position + 1)
+        };
+        let bucket_len = self.upper_bits.get_negated_unary_bits(bucket_start_bit);
+
+        // All values in the bucket are equal to `x`
+        if self.lower_bit_count == 0 {
+            return values_before_bucket + bucket_len;
+        }
+
+        // Binary search within bucket for the number of values with lower bits
+        // <= `x`'s lower bits. Since the values are sorted, the lower bits
+        // within a bucket are as well.
+        let x_lower_bits = u64::from(x) & ((1u64 << self.lower_bit_count) - 1);
+        let (mut low, mut high) = (0, bucket_len);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if self.lower(values_before_bucket + mid) <= x_lower_bits {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        values_before_bucket + low
+    }
+
+    /// Number of bytes this sequence has allocated on the heap. Does not
+    /// include `size_of::<EliasFano>()` itself.
+    pub fn heap_size_bytes(&self) -> usize {
+        self.lower_bits.heap_size_bytes()
+            + self.upper_bits.heap_size_bytes()
+            + size_of_val(&*self.forward_pointers)
+            + size_of_val(&*self.skip_pointers)
+    }
+
+    /// Get lower bits of value at `index`.
+    #[inline]
+    fn lower(&self, index: usize) -> u64 {
+        let width = self.lower_bit_count as usize;
+        self.lower_bits.get_bits(index * width, width)
+    }
+
+    /// Get bit position in `upper_bits` of the `index`th zero bit, via
+    /// [`skip_pointers`][Self::skip_pointers]. `index` must be at most the
+    /// largest upper bits value, or this will panic or return a meaningless
+    /// position.
+    #[inline]
+    fn select0(&self, index: usize) -> usize {
+        self.upper_bits.select0_from(index % QUANTUM, self.skip_pointers[index / QUANTUM])
+    }
+
+    /// Get bit position in `upper_bits` of the `index`th one bit, via
+    /// [`forward_pointers`][Self::forward_pointers]. `index` must be less than
+    /// `self.len`, or this will panic or return a meaningless position.
+    #[inline]
+    fn select1(&self, index: usize) -> usize {
+        self.upper_bits.select1_from(index % QUANTUM, self.forward_pointers[index / QUANTUM])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EliasFano;
+
+    #[test]
+    fn empty() {
+        let elias_fano = EliasFano::from_sorted(&[]);
+        assert!(elias_fano.is_empty());
+        assert_eq!(elias_fano.len(), 0);
+        assert_eq!(elias_fano.rank(0), 0);
+        assert_eq!(elias_fano.rank(u32::MAX), 0);
+        assert_eq!(elias_fano.heap_size_bytes(), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "index out of bounds")]
+    fn select_out_of_bounds() {
+        EliasFano::from_sorted(&[1, 2, 3]).select(3);
+    }
+
+    #[test]
+    fn test_select() {
+        let arr = [0, 1, 2, 3, u32::from(u16::MAX), u32::MAX];
+        let elias_fano = EliasFano::from_sorted(&arr);
+
+        for (i, &val) in arr.iter().enumerate() {
+            debug_assert_eq!(elias_fano.select(i), val);
+        }
+    }
+}
