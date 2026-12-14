@@ -242,12 +242,29 @@ mod tests {
     }
 
     #[test]
-    fn test_select() {
+    fn test_select_and_rank() {
         let arr = [0, 1, 2, 3, u32::from(u16::MAX), u32::MAX];
         let elias_fano = EliasFano::from_sorted(&arr);
-
+        assert_eq!(elias_fano.len(), arr.len());
         for (i, &val) in arr.iter().enumerate() {
             debug_assert_eq!(elias_fano.select(i), val);
+            assert_eq!(elias_fano.rank(val), arr.partition_point(|&v| v <= val));
+        }
+    }
+
+    #[test]
+    fn duplicates_and_all_equal() {
+        for case in vec![
+            vec![0u32; 200],
+            vec![u32::MAX; 200],
+            [0, 0, 0, 5, 5, 5, 5, 100, 100, 1_000_000, 1_000_000, 1_000_000, u32::MAX, u32::MAX]
+                .to_vec(),
+        ] {
+            let elias_fano = EliasFano::from_sorted(&case);
+            for (i, &val) in case.iter().enumerate() {
+                assert_eq!(elias_fano.select(i), val);
+                assert_eq!(elias_fano.rank(val), case.partition_point(|&v| v <= val));
+            }
         }
     }
 }
