@@ -1,21 +1,20 @@
 //! Implementation of bit vector with fixed size. Used internally for
 //! [`EliasFano`](crate::elias_fano::EliasFano).
 
-/// Get the bit position of the `rank`th (0-indexed) 1 bit in `word`. `rank`
-/// must be less than `word.count_ones()`.
+/// Get the bit position of the `rank`th (0-indexed) 1 bit in `word`. `rank` must be less than
+/// `word.count_ones()`.
 ///
-/// This implementation uses a combination of binary search and popcount
-/// similarly described in [González et al. (2005)][gonzalez2005]. The described
-/// algorithm used bytewise search for the final block since popcount then (in
-/// 2005) relied on tables, as popcount was not yet supported by consumer-grade
-/// hardware until 2008.
+/// This implementation uses a combination of binary search and popcount similarly described in
+/// [González et al. (2005)][gonzalez2005]. The described algorithm used bytewise search for the
+/// final block since popcount then (in 2005) relied on tables, as popcount was not yet supported by
+/// consumer-grade hardware until 2008.
 ///
-/// A different algorithm described by Vigna (2008) and implemented in Meta's
-/// [folly][folly] and [bsuccint-rs][bsuccint-rs] would do the equivalent in
-/// constant time, but requires a precomputed lookup table.
+/// A different algorithm described by Vigna (2008) and implemented in Meta's [folly][folly] and
+/// [bsuccint-rs][bsuccint-rs] would do the equivalent in constant time, but requires a precomputed
+/// lookup table.
 ///
-/// This could also be improved by using `arch::_pdep_u64(1u64 << rank, n).trailing_zeros()`
-/// when `target_arch = "x86_64"`, `target_feature = "bmi2"`.
+/// This could also be improved by using `arch::_pdep_u64(1u64 << rank, n).trailing_zeros()` when
+/// `target_arch = "x86_64"`, `target_feature = "bmi2"`.
 ///
 /// [gonzalez2005]: https://users.dcc.uchile.cl/~gnavarro/ps/wea05.pdf
 /// [vigna2008]: https://vigna.di.unimi.it/ftp/papers/Broadword.pdf
@@ -26,11 +25,10 @@ pub fn select_in_word(mut word: u64, mut rank: u32) -> u32 {
     debug_assert!(rank < word.count_ones());
 
     let mut pos = 0;
-    // Narrow down to the half of the word which contains the target bit
-    // log_2(64) = 6 comparisons
+    // Narrow down to the half of the word which contains the target bit; log_2(64) = 6 comparisons
     for width in [32, 16, 8, 4, 2, 1] {
-        // As noted in González et al. (2005), this is equivalent to the
-        // precomputed table: R_p[S,i] = popcount(S & (2^i - 1)).
+        // As noted in González et al. (2005), this is equivalent to the precomputed table:
+        // R_p[S,i] = popcount(S & (2^i - 1)).
         let lower_half = word & ((1u64 << width) - 1);
         let ones_in_lower_half = lower_half.count_ones();
         if rank >= ones_in_lower_half {
@@ -117,9 +115,8 @@ impl BitVec {
         }
     }
 
-    /// Write the lower `width` bits of `value` into bits `pos..pos + width`.
-    /// Since this uses bitwise OR, those bits should be zero beforehand.
-    /// `width` must be at most 64.
+    /// Write the lower `width` bits of `value` into bits `pos..pos + width`. Since this uses
+    /// bitwise OR, those bits should be zero beforehand. `width` must be at most 64.
     #[inline]
     pub fn set_bits(&mut self, pos: usize, value: u64, width: usize) {
         debug_assert!(width <= WORD_BITS);
@@ -141,8 +138,8 @@ impl BitVec {
         self.len == 0
     }
 
-    /// Get the position of the `k`th 0 or 1 bit starting at or after
-    /// `start_pos`. `ONES` determines whether 0 bit or 1 bit is searched.
+    /// Get the position of the `k`th 0 or 1 bit starting at or after `start_pos`. `ONES` determines
+    /// whether 0 bit or 1 bit is searched.
     fn select_from<const ONES: bool>(&self, mut k: usize, start_pos: usize) -> usize {
         let mut word_index = start_pos / WORD_BITS;
 
@@ -177,8 +174,8 @@ impl BitVec {
         size_of_val(&*self.words)
     }
 
-    /// Count the consecutive set bits starting at bit `start_pos`. There must
-    /// be a index greater than `start_pos` that is 0, or this will panic.
+    /// Count the consecutive set bits starting at bit `start_pos`. There must be a index greater
+    /// than `start_pos` that is 0, or this will panic.
     #[inline]
     pub fn get_negated_unary_bits(&self, start_pos: usize) -> usize {
         let (mut word_index, bit_index) = (start_pos / WORD_BITS, start_pos % WORD_BITS);
