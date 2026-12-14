@@ -1,11 +1,14 @@
+//! Implementation of bit vector with fixed size. Used internally for
+//! [`EliasFano`](crate::elias_fano::EliasFano).
+
 /// Get the bit position of the `rank`th (0-indexed) 1 bit in `word`. `rank`
 /// must be less than `word.count_ones()`.
 ///
 /// This implementation uses a combination of binary search and popcount
 /// similarly described in [González et al. (2005)][gonzalez2005]. The described
 /// algorithm used bytewise search for the final block since popcount then (in
-/// 2005) relied on tables. Native consumer-level popcount support occurred in
-/// 2008.
+/// 2005) relied on tables, as popcount was not yet supported by consumer-grade
+/// hardware until 2008.
 ///
 /// A different algorithm described by Vigna (2008) and implemented in Meta's
 /// [folly][folly] and [bsuccint-rs][bsuccint-rs] would do the equivalent in
