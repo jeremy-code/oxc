@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn duplicates_and_all_equal() {
-        for case in vec![
+        for case in [
             vec![0u32; 200],
             vec![u32::MAX; 200],
             [0, 0, 0, 5, 5, 5, 5, 100, 100, 1_000_000, 1_000_000, 1_000_000, u32::MAX, u32::MAX]

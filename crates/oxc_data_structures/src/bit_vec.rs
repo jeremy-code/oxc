@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn set_and_unset_across_word_boundaries() {
         let mut vec = BitVec::new(130);
-        let mut expected = vec![false; 130];
+        let mut expected = [false; 130];
         let positions = [0, 1, 31, 32, 63, 64, 65, 95, 127, 128, 129];
 
         for &pos in &positions {
