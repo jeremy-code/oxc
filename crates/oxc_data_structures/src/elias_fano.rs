@@ -11,10 +11,9 @@
 
 use crate::bit_vec::{BitVec, WORD_BITS, select_in_word};
 
-/// Distance between pointers or stride. Described in Vigna 2012 as quantum `q` (apparently, based
-/// on classical definition, meaning lowest quantity). Lower values make `select` and `rank` faster,
-/// but uses more memory.
-const QUANTUM: usize = 256;
+/// Distance between pointers or stride. Described in Vigna 2012 as quantum `q`. Lower values make
+/// `select` and `rank` faster, but uses more memory.
+const SKIP_QUANTUM: usize = 256;
 
 /// Max number of lower bits stored per value, `ℓ`. Ensures `1 << lower_bit_count` is valid.
 const MAX_LOWER_BIT_COUNT: u32 = u32::BITS - 1;
@@ -67,7 +66,7 @@ impl EliasFano {
         let mut lower_bits = BitVec::new(len * (lower_bit_count as usize));
         // `len` ones, and one zero for each of the `max_upper + 1` possible upper bits values
         let mut upper_bits = BitVec::new(len + max_upper + 1);
-        let mut forward_pointers = Vec::with_capacity(len.div_ceil(QUANTUM));
+        let mut forward_pointers = Vec::with_capacity(len.div_ceil(SKIP_QUANTUM));
 
         for (index, &value) in values.iter().enumerate() {
             let pos = (value >> lower_bit_count) as usize + index;
@@ -78,16 +77,16 @@ impl EliasFano {
                 lower_bit_count as usize,
             );
 
-            if index % QUANTUM == 0 {
+            if index % SKIP_QUANTUM == 0 {
                 forward_pointers.push(pos);
             }
         }
-        debug_assert_eq!(forward_pointers.len(), len.div_ceil(QUANTUM));
+        debug_assert_eq!(forward_pointers.len(), len.div_ceil(SKIP_QUANTUM));
 
         // Zero bit for upper bits value `h` is the `h`th zero bit of `upper_bits` (0-indexed), as
         // it comes after exactly `h` other zero bits. Record every `QUANTUM`th, by walking the
         // words. (Zero bits past the final prefix's zero are padding: ignore them.)
-        let mut skip_pointers = Vec::with_capacity((max_upper + 1).div_ceil(QUANTUM));
+        let mut skip_pointers = Vec::with_capacity((max_upper + 1).div_ceil(SKIP_QUANTUM));
         let mut zeros_count = 0;
         let mut next_target = 0;
         for (word_index, &word) in upper_bits.words().iter().enumerate() {
@@ -98,11 +97,11 @@ impl EliasFano {
                 #[expect(clippy::cast_possible_truncation)]
                 let bit = select_in_word(negated_word, (next_target - zeros_count) as u32) as usize;
                 skip_pointers.push(word_index * WORD_BITS + bit);
-                next_target += QUANTUM;
+                next_target += SKIP_QUANTUM;
             }
             zeros_count += zeros_in_word;
         }
-        debug_assert_eq!(skip_pointers.len(), (max_upper + 1).div_ceil(QUANTUM));
+        debug_assert_eq!(skip_pointers.len(), (max_upper + 1).div_ceil(SKIP_QUANTUM));
 
         Self {
             len,
@@ -209,7 +208,7 @@ impl EliasFano {
     /// value, or this will panic or return a meaningless position.
     #[inline]
     fn select0(&self, index: usize) -> usize {
-        self.upper_bits.select0_from(index % QUANTUM, self.skip_pointers[index / QUANTUM])
+        self.upper_bits.select0_from(index % SKIP_QUANTUM, self.skip_pointers[index / SKIP_QUANTUM])
     }
 
     /// Get bit position in `upper_bits` of the `index`th one bit, via
@@ -217,7 +216,8 @@ impl EliasFano {
     /// will panic or return a meaningless position.
     #[inline]
     fn select1(&self, index: usize) -> usize {
-        self.upper_bits.select1_from(index % QUANTUM, self.forward_pointers[index / QUANTUM])
+        self.upper_bits
+            .select1_from(index % SKIP_QUANTUM, self.forward_pointers[index / SKIP_QUANTUM])
     }
 }
 
