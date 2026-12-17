@@ -224,6 +224,10 @@ impl EliasFano {
     pub fn iter(&self) -> EliasFanoIterator<'_> {
         EliasFanoIterator { elias_fano: self, cursor: self.cursor_from(0) }
     }
+
+    pub fn iter_from(&self, index: usize) -> EliasFanoIterator<'_> {
+        EliasFanoIterator { elias_fano: self, cursor: self.cursor_from(index) }
+    }
 }
 
 impl<'a> IntoIterator for &'a EliasFano {
