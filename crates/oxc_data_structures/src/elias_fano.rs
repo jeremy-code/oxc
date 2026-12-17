@@ -345,4 +345,15 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn iter_from_matches_select() {
+        let values: Vec<u32> = (0..1000u32).map(|i| i * 7 + (i % 5)).collect();
+        let elias_fano = EliasFano::from_sorted(&values);
+        for start in [0, 1, 63, 64, 255, 256, 257, 999, 1000, 1001] {
+            let expected: Vec<u32> = values.iter().skip(start).copied().collect();
+            assert_eq!(elias_fano.iter_from(start).collect::<Vec<_>>(), expected, "start {start}");
+        }
+        assert_eq!(EliasFano::default().iter_from(0).count(), 0);
+    }
 }
