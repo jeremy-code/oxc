@@ -3,6 +3,9 @@
 #[cfg(feature = "assert_unchecked")]
 mod assert_unchecked;
 
+#[cfg(feature = "elias_fano")]
+pub mod bit_vec;
+
 #[cfg(feature = "box_macros")]
 pub mod box_macros;
 
@@ -17,6 +20,9 @@ pub mod buffered_vec;
 
 #[cfg(feature = "code_buffer")]
 pub mod code_buffer;
+
+#[cfg(feature = "elias_fano")]
+pub mod elias_fano;
 
 #[cfg(feature = "fieldless_enum")]
 pub mod fieldless_enum;
