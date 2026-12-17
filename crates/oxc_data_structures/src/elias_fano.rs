@@ -285,6 +285,8 @@ impl EliasFano {
     }
 }
 
+/// Iterator over the values of a [`EliasFano`], in ascending order. Created in [`EliasFano::iter`].
+#[derive(Debug, Clone)]
 pub struct EliasFanoIterator<'a> {
     elias_fano: &'a EliasFano,
     cursor: Cursor,
