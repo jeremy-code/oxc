@@ -221,7 +221,7 @@ impl EliasFano {
     }
 
     pub fn iter(&self) -> EliasFanoIterator<'_> {
-        EliasFanoIterator { ef: self, cursor: self.cursor_from(0) }
+        EliasFanoIterator { elias_fano: self, cursor: self.cursor_from(0) }
     }
 }
 
@@ -277,7 +277,7 @@ impl EliasFano {
 }
 
 pub struct EliasFanoIterator<'a> {
-    ef: &'a EliasFano,
+    elias_fano: &'a EliasFano,
     cursor: Cursor,
 }
 
@@ -286,7 +286,7 @@ impl Iterator for EliasFanoIterator<'_> {
 
     #[inline]
     fn next(&mut self) -> Option<u32> {
-        self.ef.next_at(&mut self.cursor)
+        self.elias_fano.next_at(&mut self.cursor)
     }
 }
 
