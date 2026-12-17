@@ -161,12 +161,12 @@ impl BitVec {
     }
 
     /// Finds the position of the `k`-th 0 bit starting at or after `start_pos`.
-    pub fn select0_from(&self, k: usize, start_pos: usize) -> usize {
+    pub fn select_zero_from(&self, k: usize, start_pos: usize) -> usize {
         self.select_from::<true>(k, start_pos)
     }
 
     /// Finds the position of the `k`-th 1 bit starting at or after `start_pos`.
-    pub fn select1_from(&self, k: usize, start_pos: usize) -> usize {
+    pub fn select_one_from(&self, k: usize, start_pos: usize) -> usize {
         self.select_from::<false>(k, start_pos)
     }
 

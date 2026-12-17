@@ -134,7 +134,7 @@ impl EliasFano {
             self.len
         );
 
-        let pos = self.select1(index);
+        let pos = self.select_one(index);
         // Truncation is not possible. Upper bits are at most `last >> lower_bit_count`
         let upper = (pos - index) as u32;
         // Shift cannot overflow, as `upper << lower_bit_count <= last`
@@ -162,7 +162,7 @@ impl EliasFano {
         let (values_before_bucket, bucket_start_bit) = if bucket == 0 {
             (0, 0)
         } else {
-            let zero_position = self.select0(bucket - 1);
+            let zero_position = self.select_zero(bucket - 1);
             (zero_position - (bucket - 1), zero_position + 1)
         };
         let bucket_len = self.upper_bits.get_negated_unary_bits(bucket_start_bit);
@@ -207,17 +207,18 @@ impl EliasFano {
     /// [`skip_pointers`][Self::skip_pointers]. `index` must be at most the largest upper bits
     /// value, or this will panic or return a meaningless position.
     #[inline]
-    fn select0(&self, index: usize) -> usize {
-        self.upper_bits.select0_from(index % SKIP_QUANTUM, self.skip_pointers[index / SKIP_QUANTUM])
+    fn select_zero(&self, index: usize) -> usize {
+        self.upper_bits
+            .select_zero_from(index % SKIP_QUANTUM, self.skip_pointers[index / SKIP_QUANTUM])
     }
 
     /// Get bit position in `upper_bits` of the `index`th one bit, via
     /// [`forward_pointers`][Self::forward_pointers]. `index` must be less than `self.len`, or this
     /// will panic or return a meaningless position.
     #[inline]
-    fn select1(&self, index: usize) -> usize {
+    fn select_one(&self, index: usize) -> usize {
         self.upper_bits
-            .select1_from(index % SKIP_QUANTUM, self.forward_pointers[index / SKIP_QUANTUM])
+            .select_one_from(index % SKIP_QUANTUM, self.forward_pointers[index / SKIP_QUANTUM])
     }
 
     pub fn iter(&self) -> EliasFanoIterator<'_> {
@@ -246,7 +247,7 @@ impl EliasFano {
         if index >= self.len {
             return Cursor { index: self.len, word_index: 0, word: 0 };
         }
-        let position = self.select1(index);
+        let position = self.select_one(index);
         let word_index = position / WORD_BITS;
         let word = self.upper_bits.word(word_index) & (u64::MAX << (position % WORD_BITS));
         Cursor { index, word_index, word }
