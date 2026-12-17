@@ -219,6 +219,75 @@ impl EliasFano {
         self.upper_bits
             .select1_from(index % SKIP_QUANTUM, self.forward_pointers[index / SKIP_QUANTUM])
     }
+
+    pub fn iter(&self) -> EliasFanoIterator<'_> {
+        EliasFanoIterator { ef: self, cursor: self.cursor_from(0) }
+    }
+}
+
+impl<'a> IntoIterator for &'a EliasFano {
+    type Item = u32;
+    type IntoIter = EliasFanoIterator<'a>;
+
+    fn into_iter(self) -> EliasFanoIterator<'a> {
+        self.iter()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Cursor {
+    index: usize,
+    word_index: usize,
+    word: u64,
+}
+
+impl EliasFano {
+    pub fn cursor_from(&self, index: usize) -> Cursor {
+        if index >= self.len {
+            return Cursor { index: self.len, word_index: 0, word: 0 };
+        }
+        let position = self.select1(index);
+        let word_index = position / WORD_BITS;
+        let word = self.upper_bits.word(word_index) & (u64::MAX << (position % WORD_BITS));
+        Cursor { index, word_index, word }
+    }
+
+    #[inline]
+    #[expect(clippy::cast_possible_truncation)]
+    pub fn next_at(&self, cursor: &mut Cursor) -> Option<u32> {
+        if cursor.index >= self.len {
+            return None;
+        }
+
+        // Since there are at least `len - index` set bits, a bit will be found
+        while cursor.word == 0 {
+            cursor.word_index += 1;
+            cursor.word = self.upper_bits.word(cursor.word_index);
+        }
+        let bit = cursor.word.trailing_zeros() as usize;
+        cursor.word &= cursor.word - 1; // Clear lowest set bit
+
+        let position = cursor.word_index * WORD_BITS + bit;
+        // Truncation is not possible (see `EliasFano::select`).
+        let upper_bits = (position - cursor.index) as u32;
+        let value = (upper_bits << self.lower_bit_count) | self.lower(cursor.index) as u32;
+        cursor.index += 1;
+        Some(value)
+    }
+}
+
+pub struct EliasFanoIterator<'a> {
+    ef: &'a EliasFano,
+    cursor: Cursor,
+}
+
+impl Iterator for EliasFanoIterator<'_> {
+    type Item = u32;
+
+    #[inline]
+    fn next(&mut self) -> Option<u32> {
+        self.ef.next_at(&mut self.cursor)
+    }
 }
 
 #[cfg(test)]
