@@ -85,7 +85,7 @@ impl EliasFano {
 
         // Zero bit for upper bits value `h` is the `h`th zero bit of `upper_bits` (0-indexed), as
         // it comes after exactly `h` other zero bits. Record every `QUANTUM`th, by walking the
-        // words. (Zero bits past the final prefix's zero are padding: ignore them.)
+        // words. (Zero bits past the final bucket's zero are padding: ignore them.)
         let mut skip_pointers = Vec::with_capacity((max_upper + 1).div_ceil(SKIP_QUANTUM));
         let mut zeros_count = 0;
         let mut next_target = 0;
@@ -147,44 +147,44 @@ impl EliasFano {
     /// [`EliasFano`] was created from.
     ///
     /// Equivalent to "next geq" operation (Vigna 2012, section 4), expressed as a count: jump to
-    /// the start of the prefix for `x`'s upper bits with a skip pointer, then binary search the
-    /// lower bits within the prefix.
+    /// the start of the bucket for `x`'s upper bits with a skip pointer, then binary search the
+    /// lower bits within the bucket.
     pub fn rank(&self, x: u32) -> usize {
         if u64::from(x) + 1 >= self.universe {
             return self.len;
         }
 
         // `x < last`, so `x >> lower_bit_count <= max_upper`
-        let prefix = (x >> self.lower_bit_count) as usize;
+        let bucket = (x >> self.lower_bit_count) as usize;
 
-        // Values with smaller upper bits are all less than `x`. Prefix `n` is the run of one bits
+        // Values with smaller upper bits are all less than `x`. Bucket `n` is the run of one bits
         // after the zero bit for upper bits `n - 1`.
-        let (values_before_prefix, prefix_start_bit) = if prefix == 0 {
+        let (values_before_bucket, bucket_start_bit) = if bucket == 0 {
             (0, 0)
         } else {
-            let zero_position = self.select0(prefix - 1);
-            (zero_position - (prefix - 1), zero_position + 1)
+            let zero_position = self.select0(bucket - 1);
+            (zero_position - (bucket - 1), zero_position + 1)
         };
-        let prefix_len = self.upper_bits.get_negated_unary_bits(prefix_start_bit);
+        let bucket_len = self.upper_bits.get_negated_unary_bits(bucket_start_bit);
 
         // All values in the bucket are equal to `x`
         if self.lower_bit_count == 0 {
-            return values_before_prefix + prefix_len;
+            return values_before_bucket + bucket_len;
         }
 
         // Binary search within bucket for the number of values with lower bits <= `x`'s lower bits.
         // Since the values are sorted, the lower bits within a bucket are as well.
         let x_lower_bits = u64::from(x) & ((1u64 << self.lower_bit_count) - 1);
-        let (mut low, mut high) = (0, prefix_len);
+        let (mut low, mut high) = (0, bucket_len);
         while low < high {
             let mid = low + (high - low) / 2;
-            if self.lower(values_before_prefix + mid) <= x_lower_bits {
+            if self.lower(values_before_bucket + mid) <= x_lower_bits {
                 low = mid + 1;
             } else {
                 high = mid;
             }
         }
-        values_before_prefix + low
+        values_before_bucket + low
     }
 
     /// Number of bytes this sequence has allocated on the heap. Does not include
