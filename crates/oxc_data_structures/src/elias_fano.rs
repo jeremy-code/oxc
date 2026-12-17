@@ -316,7 +316,7 @@ mod tests {
         let elias_fano = EliasFano::from_sorted(&arr);
         assert_eq!(elias_fano.len(), arr.len());
         for (i, &val) in arr.iter().enumerate() {
-            debug_assert_eq!(elias_fano.select(i), val);
+            assert_eq!(elias_fano.select(i), val);
             assert_eq!(elias_fano.rank(val), arr.partition_point(|&v| v <= val));
         }
     }
