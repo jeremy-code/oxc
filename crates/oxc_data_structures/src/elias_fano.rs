@@ -247,6 +247,7 @@ pub struct Cursor {
 }
 
 impl EliasFano {
+    /// Create a [`Cursor`] at `index`. If `index >= self.len()`, the cursor is at the end.
     pub fn cursor_from(&self, index: usize) -> Cursor {
         if index >= self.len {
             return Cursor { index: self.len, word_index: 0, word: 0 };
@@ -257,6 +258,9 @@ impl EliasFano {
         Cursor { index, word_index, word }
     }
 
+    /// Get the value at the current index of `cursor`, then increment its pointer by one. Returns
+    /// `None` if cursor is at the end. `cursor` must have been created from
+    /// [`EliasFano::cursor_from`].
     #[inline]
     #[expect(clippy::cast_possible_truncation)]
     pub fn next_at(&self, cursor: &mut Cursor) -> Option<u32> {
