@@ -57,7 +57,7 @@ impl EliasFano {
         for &value in values {
             builder.push(value);
         }
-        builder.build()
+        builder.finish()
     }
 
     /// Number of values in the sequence.
@@ -405,7 +405,8 @@ impl EliasFanoBuilder {
         self.index += 1;
     }
 
-    pub fn build(mut self) -> EliasFano {
+    #[inline(never)]
+    pub fn finish(mut self) -> EliasFano {
         debug_assert_eq!(self.index, self.len);
         if self.len == 0 {
             return EliasFano::default();

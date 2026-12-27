@@ -170,7 +170,7 @@ impl NonAsciiIndex {
             }
         }
 
-        let utf8_to_utf16_deltas = utf8_to_utf16_deltas_builder.build();
+        let utf8_to_utf16_deltas = utf8_to_utf16_deltas_builder.finish();
 
         #[expect(clippy::cast_possible_truncation)] // Checked by assertion above
         let (first_non_ascii_start, last_non_ascii_end) = (
