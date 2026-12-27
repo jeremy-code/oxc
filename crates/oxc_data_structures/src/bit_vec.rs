@@ -186,7 +186,7 @@ impl BitVec {
             if k < ones {
                 // `k < count <= 64`, so cannot truncate
                 #[expect(clippy::cast_possible_truncation)]
-                return (word_index * 64) + select_in_word(word, k as u32) as usize;
+                return (word_index * WORD_BITS) + select_in_word(word, k as u32) as usize;
             }
             k -= ones;
             word_index += 1;
