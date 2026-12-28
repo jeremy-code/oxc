@@ -292,9 +292,7 @@ impl EliasFano {
         x: u32,
         mut prev: u32,
     ) -> (u32, Option<u32>) {
-        // Work on a copy, so the cursor can stay in registers while stepping
-        let mut local_cursor = *cursor;
-        if local_cursor.index >= self.len {
+        if cursor.index >= self.len {
             return (prev, None);
         }
 
@@ -303,10 +301,9 @@ impl EliasFano {
             const STEPS: usize = 4;
 
             for _ in 0..STEPS {
-                match self.next_at(&mut local_cursor) {
+                match self.next_at(cursor) {
                     Some(value) if value <= x => prev = value,
                     next => {
-                        *cursor = local_cursor;
                         return (prev, next);
                     }
                 }
@@ -315,9 +312,8 @@ impl EliasFano {
 
         // `x >= last`
         if u64::from(x) + 1 >= self.universe {
-            local_cursor.index = self.len;
-            local_cursor.word = 0;
-            *cursor = local_cursor;
+            cursor.index = self.len;
+            cursor.word = 0;
             return ((self.universe - 1) as u32, None);
         }
         // Skip to `x`'s bucket if the cursor is behind it. Bucket `n` starts after the `(n - 1)`th
@@ -325,11 +321,11 @@ impl EliasFano {
         let bucket = (x >> self.lower_bit_count) as usize;
         let zeros_before = (prev >> self.lower_bit_count) as usize;
         if bucket > zeros_before {
-            let position = zeros_before + local_cursor.index;
+            let position = zeros_before + cursor.index;
             let start = self.select_zero_after(bucket - 1, position, zeros_before) + 1;
             let values_before_bucket = start - bucket;
-            if values_before_bucket > local_cursor.index {
-                local_cursor.seek_from_position(self, values_before_bucket, start);
+            if values_before_bucket > cursor.index {
+                cursor.seek_from_position(self, values_before_bucket, start);
 
                 if LOWER_BOUND {
                     // All skipped values are in earlier buckets.
@@ -354,10 +350,9 @@ impl EliasFano {
 
         // After skipping, iterate to x.
         loop {
-            match self.next_at(&mut local_cursor) {
+            match self.next_at(cursor) {
                 Some(value) if value <= x => prev = value,
                 next => {
-                    *cursor = local_cursor;
                     return (prev, next);
                 }
             }
@@ -375,7 +370,11 @@ impl EliasFano {
     /// to `x`'s bucket using `skip_pointers`.
     #[must_use]
     pub fn advance_to(&self, cursor: &mut Cursor, x: u32, prev: u32) -> (u32, Option<u32>) {
-        self.advance_to_impl::<false>(cursor, x, prev)
+        // Work on a copy, so the cursor can stay in registers while stepping
+        let mut local_cursor = *cursor;
+        let result = self.advance_to_impl::<false>(&mut local_cursor, x, prev);
+        *cursor = local_cursor;
+        result
     }
 
     /// Like [`advance_to`](Self::advance_to), but instead of the last value `<= x`, returns a lower
@@ -383,7 +382,10 @@ impl EliasFano {
     /// skipping.
     #[must_use]
     pub fn advance_past(&self, cursor: &mut Cursor, x: u32, prev: u32) -> (u32, Option<u32>) {
-        self.advance_to_impl::<true>(cursor, x, prev)
+        let mut local_cursor = *cursor;
+        let result = self.advance_to_impl::<true>(&mut local_cursor, x, prev);
+        *cursor = local_cursor;
+        result
     }
 }
 
