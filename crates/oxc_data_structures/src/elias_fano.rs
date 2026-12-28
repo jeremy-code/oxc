@@ -155,6 +155,37 @@ impl EliasFano {
             .select_zero_from(index % SKIP_QUANTUM, self.skip_pointers[index / SKIP_QUANTUM])
     }
 
+    /// Same as [`select_zero`](Self::select_zero), but faster when the bit is shortly after
+    /// `position` and has `zeros_before` 0 bits before it. `index` must be `>= zeros_before`.
+    #[inline]
+    fn select_zero_after(&self, index: usize, position: usize, zeros_before: usize) -> usize {
+        // Gaps of up to this many 0 bits are iterated on by only clearing bits (i.e. not counting them)
+        const STEPS: usize = 16;
+
+        let mut k = index - zeros_before;
+        if k < STEPS {
+            let mut word_index = position / WORD_BITS;
+            let mut zeros =
+                !self.upper_bits.word(word_index) & (u64::MAX << (position % WORD_BITS));
+            loop {
+                while zeros == 0 {
+                    word_index += 1;
+                    zeros = !self.upper_bits.word(word_index);
+                }
+                if k == 0 {
+                    return word_index * WORD_BITS + zeros.trailing_zeros() as usize;
+                }
+                zeros &= zeros - 1;
+                k -= 1;
+            }
+        }
+        if index / SKIP_QUANTUM * SKIP_QUANTUM <= zeros_before {
+            self.upper_bits.select_zero_from(k, position)
+        } else {
+            self.select_zero(index)
+        }
+    }
+
     /// Get bit position in `upper_bits` of the `index`th one bit, via
     /// [`forward_pointers`][Self::forward_pointers]. `index` must be less than `self.len`, or this
     /// will panic or return a meaningless position.
@@ -230,8 +261,8 @@ impl EliasFano {
     /// Get the value at the current index of `cursor`, then increment its pointer by one. Returns
     /// `None` if cursor is at the end. `cursor` must have been created from
     /// [`EliasFano::cursor_from`].
-    #[inline]
-    #[expect(clippy::cast_possible_truncation)]
+    #[expect(clippy::inline_always, clippy::cast_possible_truncation)]
+    #[inline(always)] // Utf8ToUtf16Converter::convert_offset_slow may call this frequently
     pub fn next_at(&self, cursor: &mut Cursor) -> Option<u32> {
         if cursor.index >= self.len {
             return None;
@@ -305,6 +336,60 @@ impl EliasFano {
             match self.next_at(cursor) {
                 Some(value) if value <= x => prev = value,
                 next => return (prev, next),
+            }
+        }
+    }
+
+    /// Like [`advance_to`](Self::advance_to), but instead of the last value `<= x`, returns a lower
+    /// bound: a number which is `<= x`, and `>=` that value. This avoids reading backwards after
+    /// skipping.
+    #[inline]
+    #[must_use]
+    #[expect(clippy::cast_possible_truncation)]
+    pub fn advance_past(&self, cursor: &mut Cursor, x: u32, mut prev: u32) -> (u32, Option<u32>) {
+        // Most targets are only a few values ahead, so try those before skipping
+        const STEPS: usize = 4;
+
+        // Work on a copy, so the cursor can stay in registers while stepping
+        let mut local_cursor = *cursor;
+
+        for _ in 0..STEPS {
+            match self.next_at(&mut local_cursor) {
+                Some(value) if value <= x => prev = value,
+                next => {
+                    *cursor = local_cursor;
+                    return (prev, next);
+                }
+            }
+        }
+
+        // `x >= last`
+        if u64::from(x) + 1 >= self.universe {
+            local_cursor.index = self.len;
+            local_cursor.word = 0;
+            *cursor = local_cursor;
+            return ((self.universe - 1) as u32, None);
+        }
+        // Skip to `x`'s bucket if the cursor is behind it. Bucket `n` starts after the `(n - 1)`th
+        // 0 bit. `prev` was returned by the cursor, so its upper bits count the 0s before it.
+        let bucket = (x >> self.lower_bit_count) as usize;
+        let zeros_before = (prev >> self.lower_bit_count) as usize;
+        if bucket > zeros_before {
+            let position = zeros_before + local_cursor.index;
+            let start = self.select_zero_after(bucket - 1, position, zeros_before) + 1;
+            local_cursor.seek_from_position(self, start - bucket, start);
+            // All skipped values are in earlier buckets
+            prev = prev.max((bucket as u32) << self.lower_bit_count);
+        }
+
+        // After skipping, iterate to x.
+        loop {
+            match self.next_at(&mut local_cursor) {
+                Some(value) if value <= x => prev = value,
+                next => {
+                    *cursor = local_cursor;
+                    return (prev, next);
+                }
             }
         }
     }
@@ -524,6 +609,36 @@ mod tests {
             assert_eq!(elias_fano.iter_from(start).collect::<Vec<_>>(), expected, "start {start}");
         }
         assert_eq!(EliasFano::default().iter_from(0).count(), 0);
+    }
+
+    #[test]
+    fn advance_past_matches_linear_scan() {
+        let values: Vec<u32> = (0..600)
+            .flat_map(|i| [i * 1024; 2])
+            .chain((0..600).map(|i| 600 * 1024 + i * 3))
+            .collect();
+        let elias_fano = EliasFano::from_sorted(&values);
+        let max = *values.last().unwrap();
+
+        for start in (0..values.len()).step_by(7) {
+            let prev = start.checked_sub(1).map_or(0, |index| values[index]);
+
+            for x in (prev..max + 3).step_by(509).chain([prev, max - 1, max, u32::MAX]) {
+                if x < prev {
+                    continue;
+                }
+                let end = values.partition_point(|&value| value <= x).max(start);
+                let last = if end == start { prev } else { values[end - 1] };
+
+                let mut cursor = elias_fano.cursor_from(start);
+                let (lower_bound, next) = elias_fano.advance_past(&mut cursor, x, prev);
+
+                assert_eq!(next, values.get(end).copied(), "start={start}, x={x}");
+                assert!(last <= lower_bound && lower_bound <= x, "start={start}, x={x}");
+                assert_eq!(cursor.index(), end + usize::from(next.is_some()));
+                assert_eq!(elias_fano.next_at(&mut cursor), values.get(end + 1).copied());
+            }
+        }
     }
 
     #[test]
