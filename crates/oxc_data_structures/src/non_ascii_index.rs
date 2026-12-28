@@ -7,7 +7,7 @@
 //! [`EliasFano`]'s skip and forward pointers.
 //!
 //! - UTF-8 to UTF-16: `utf16 = utf8 - prefix - utf8_to_utf16_deltas.rank(utf8)`.
-//! - UTF-16 to UTF-8: binary search over `utf8_to_utf16_deltas.select`.
+//! - UTF-16 to UTF-8: `utf8 = utf16 + prefix + shift` where shift is the delta's index.
 
 use crate::elias_fano::{Cursor, EliasFano, EliasFanoBuilder};
 
@@ -230,13 +230,11 @@ impl NonAsciiIndex {
         }
 
         #[expect(clippy::cast_possible_truncation)]
-        // `index <= utf8_to_utf16_deltas.len() <= u32::MAX`
-        let index = self.utf8_to_utf16_deltas.partition_point_by_index(|delta, index| {
-            delta - 1 - self.trimmed_prefix - (index as u32) <= utf16_offset
-        });
+        // `shift <= utf8_to_utf16_deltas.len() <= u32::MAX`
+        let shift = (self.utf8_to_utf16_deltas.partition_point_by_index(|utf8_offset, shift| {
+            utf8_offset - 1 - self.trimmed_prefix - (shift as u32) <= utf16_offset
+        })) as u32;
         // Use `saturating_add`, so offset past the end of the text won't overflow
-        #[expect(clippy::cast_possible_truncation)]
-        let shift = index as u32;
         utf16_offset.saturating_add(self.trimmed_prefix).saturating_add(shift)
     }
 }
