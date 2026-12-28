@@ -655,6 +655,57 @@ mod tests {
     }
 
     #[test]
+    fn partition_point_by_index_matches_linear_scan() {
+        fn assert_matches(
+            values: &[u32],
+            elias_fano: &EliasFano,
+            pred: impl Fn(u32, usize) -> bool,
+        ) {
+            let expected =
+                (0..values.len()).take_while(|&index| pred(values[index], index)).count();
+
+            assert_eq!(elias_fano.partition_point_by_index(pred), expected);
+        }
+
+        let values: Vec<u32> = (0..1200u32).flat_map(|i| [i * i; 2]).collect();
+        let elias_fano = EliasFano::from_sorted(&values);
+
+        for boundary in [
+            0, 1, 63, 64, 255, 256, 257, 511, 512, 767, 1024, 1279, 1280, 1536, 1792, 2048, 2303,
+            2399, 2400,
+        ] {
+            assert_matches(&values, &elias_fano, |_, index| index < boundary);
+        }
+
+        for target in [
+            0,
+            1,
+            127 * 127 - 1,
+            127 * 127,
+            255 * 255,
+            256 * 256 - 1,
+            256 * 256,
+            777 * 777,
+            1199 * 1199,
+            u32::MAX,
+        ] {
+            assert_matches(&values, &elias_fano, |value, _| value <= target);
+        }
+
+        for (value_limit, index_limit) in
+            [(127 * 127, 256), (255 * 255, 777), (777 * 777, 1537), (u32::MAX, 2399)]
+        {
+            assert_matches(&values, &elias_fano, |value, index| {
+                value <= value_limit && index < index_limit
+            });
+        }
+
+        let empty = EliasFano::default();
+        assert_eq!(empty.partition_point_by_index(|_, _| true), 0);
+        assert_eq!(empty.partition_point_by_index(|_, _| false), 0);
+    }
+
+    #[test]
     fn iter_from_matches_select() {
         let values: Vec<u32> = (0..1000u32).map(|i| i * 7 + (i % 5)).collect();
         let elias_fano = EliasFano::from_sorted(&values);
