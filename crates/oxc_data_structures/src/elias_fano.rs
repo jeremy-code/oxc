@@ -284,81 +284,31 @@ impl EliasFano {
         Some(value)
     }
 
-    /// Iterate `cursor` forward while current values `<= x`.
-    ///
-    /// Returns `(last, next)` where `next > x` (or `None`, if it doesn't exist), and `last` is the
-    /// last value `<= x`, or `prev`. The cursor is left after `next`, as if returned by
-    /// [`next_at`](Self::next_at). `x` must be `>=` the last value the cursor returned, which the
-    /// caller passes as `prev`.
-    ///
-    /// Equivalent to calling `next_at` until a value `> x`, but has the optimization that we skip
-    /// to `x`'s bucket using `skip_pointers`.
-    #[must_use]
     #[expect(clippy::cast_possible_truncation)]
-    pub fn advance_to(&self, cursor: &mut Cursor, x: u32, mut prev: u32) -> (u32, Option<u32>) {
-        if cursor.index >= self.len {
-            return (prev, None);
-        }
-        // `x >= last`
-        if u64::from(x) + 1 >= self.universe {
-            cursor.index = self.len;
-            cursor.word = 0;
-            return ((self.universe - 1) as u32, None);
-        }
-
-        // Skip to `x`'s bucket if the cursor is behind it. Bucket `n` starts after the `(n - 1)`th
-        // 0 bit, and the 1s before that bit correspond to the preceding values.
-        let bucket = (x >> self.lower_bit_count) as usize;
-        if bucket > 0 {
-            let start = self.select_zero(bucket - 1) + 1;
-            let values_before_bucket = start - bucket;
-            if values_before_bucket > cursor.index {
-                cursor.seek_from_position(self, values_before_bucket, start);
-
-                // Find the last set bit before `start` to recompute `prev` from the value it encodes.
-                let mut ones =
-                    self.upper_bits.word(start / WORD_BITS) & !(u64::MAX << (start % WORD_BITS));
-                let mut ones_index = start / WORD_BITS;
-                while ones == 0 {
-                    ones_index -= 1;
-                    ones = self.upper_bits.word(ones_index);
-                }
-                let position =
-                    ones_index * WORD_BITS + (WORD_BITS - 1 - ones.leading_zeros() as usize);
-                let index = values_before_bucket - 1;
-                prev = (((position - index) as u32) << self.lower_bit_count)
-                    | self.lower(index) as u32;
-            }
-        }
-
-        // After skipping, iterate to x.
-        loop {
-            match self.next_at(cursor) {
-                Some(value) if value <= x => prev = value,
-                next => return (prev, next),
-            }
-        }
-    }
-
-    /// Like [`advance_to`](Self::advance_to), but instead of the last value `<= x`, returns a lower
-    /// bound: a number which is `<= x`, and `>=` that value. This avoids reading backwards after
-    /// skipping.
     #[inline]
-    #[must_use]
-    #[expect(clippy::cast_possible_truncation)]
-    pub fn advance_past(&self, cursor: &mut Cursor, x: u32, mut prev: u32) -> (u32, Option<u32>) {
-        // Most targets are only a few values ahead, so try those before skipping
-        const STEPS: usize = 4;
-
+    fn advance_to_impl<const LOWER_BOUND: bool>(
+        &self,
+        cursor: &mut Cursor,
+        x: u32,
+        mut prev: u32,
+    ) -> (u32, Option<u32>) {
         // Work on a copy, so the cursor can stay in registers while stepping
         let mut local_cursor = *cursor;
+        if local_cursor.index >= self.len {
+            return (prev, None);
+        }
 
-        for _ in 0..STEPS {
-            match self.next_at(&mut local_cursor) {
-                Some(value) if value <= x => prev = value,
-                next => {
-                    *cursor = local_cursor;
-                    return (prev, next);
+        if LOWER_BOUND {
+            // Most targets are only a few values ahead, so try those before skipping
+            const STEPS: usize = 4;
+
+            for _ in 0..STEPS {
+                match self.next_at(&mut local_cursor) {
+                    Some(value) if value <= x => prev = value,
+                    next => {
+                        *cursor = local_cursor;
+                        return (prev, next);
+                    }
                 }
             }
         }
@@ -371,15 +321,35 @@ impl EliasFano {
             return ((self.universe - 1) as u32, None);
         }
         // Skip to `x`'s bucket if the cursor is behind it. Bucket `n` starts after the `(n - 1)`th
-        // 0 bit. `prev` was returned by the cursor, so its upper bits count the 0s before it.
+        // 0 bit, and the 1s before that bit correspond to the preceding values.
         let bucket = (x >> self.lower_bit_count) as usize;
         let zeros_before = (prev >> self.lower_bit_count) as usize;
         if bucket > zeros_before {
             let position = zeros_before + local_cursor.index;
             let start = self.select_zero_after(bucket - 1, position, zeros_before) + 1;
-            local_cursor.seek_from_position(self, start - bucket, start);
-            // All skipped values are in earlier buckets
-            prev = prev.max((bucket as u32) << self.lower_bit_count);
+            let values_before_bucket = start - bucket;
+            if values_before_bucket > local_cursor.index {
+                local_cursor.seek_from_position(self, values_before_bucket, start);
+
+                if LOWER_BOUND {
+                    // All skipped values are in earlier buckets.
+                    prev = prev.max((bucket as u32) << self.lower_bit_count);
+                } else {
+                    // Find the last set bit before `start` to recompute `prev` from the value it encodes.
+                    let mut ones = self.upper_bits.word(start / WORD_BITS)
+                        & !(u64::MAX << (start % WORD_BITS));
+                    let mut ones_index = start / WORD_BITS;
+                    while ones == 0 {
+                        ones_index -= 1;
+                        ones = self.upper_bits.word(ones_index);
+                    }
+                    let position =
+                        ones_index * WORD_BITS + (WORD_BITS - 1 - ones.leading_zeros() as usize);
+                    let index = values_before_bucket - 1;
+                    prev = (((position - index) as u32) << self.lower_bit_count)
+                        | self.lower(index) as u32;
+                }
+            }
         }
 
         // After skipping, iterate to x.
@@ -392,6 +362,28 @@ impl EliasFano {
                 }
             }
         }
+    }
+
+    /// Iterate `cursor` forward while current values `<= x`.
+    ///
+    /// Returns `(last, next)` where `next > x` (or `None`, if it doesn't exist), and `last` is the
+    /// last value `<= x`, or `prev`. The cursor is left after `next`, as if returned by
+    /// [`next_at`](Self::next_at). `x` must be `>=` the last value the cursor returned, which the
+    /// caller passes as `prev`.
+    ///
+    /// Equivalent to calling `next_at` until a value `> x`, but has the optimization that we skip
+    /// to `x`'s bucket using `skip_pointers`.
+    #[must_use]
+    pub fn advance_to(&self, cursor: &mut Cursor, x: u32, prev: u32) -> (u32, Option<u32>) {
+        self.advance_to_impl::<false>(cursor, x, prev)
+    }
+
+    /// Like [`advance_to`](Self::advance_to), but instead of the last value `<= x`, returns a lower
+    /// bound: a number which is `<= x`, and `>=` that value. This avoids reading backwards after
+    /// skipping.
+    #[must_use]
+    pub fn advance_past(&self, cursor: &mut Cursor, x: u32, prev: u32) -> (u32, Option<u32>) {
+        self.advance_to_impl::<true>(cursor, x, prev)
     }
 }
 
