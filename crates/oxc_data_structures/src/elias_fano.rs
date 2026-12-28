@@ -334,9 +334,6 @@ pub struct EliasFanoBuilder {
     lower_bits: BitVec,
     upper_bits: BitVec,
 
-    // Needed to create skip pointers
-    max_upper: usize,
-
     // iteration
     index: usize,
     upper_word: u64,
@@ -364,7 +361,6 @@ impl EliasFanoBuilder {
             len,
             universe,
             lower_bit_count,
-            max_upper,
             lower_bits,
             upper_bits,
             index: 0,
@@ -417,11 +413,13 @@ impl EliasFanoBuilder {
             self.lower_bits.words_mut()[self.lower_word_index] = self.lower_word;
         }
 
+        #[expect(clippy::cast_possible_truncation)] // `self.universe` is at most `u32::MAX + 1`
+        let max_upper = (((self.universe - 1) as u32) >> self.lower_bit_count) as usize;
         let mut forward_pointers = Vec::with_capacity(self.len.div_ceil(SKIP_QUANTUM));
         // Zero bit for upper bits value `h` is the `h`th zero bit of `upper_bits` (0-indexed), as
         // it comes after exactly `h` other zero bits. Record every `SKIP_QUANTUM`th, by walking the
         // words. (Zero bits past the final bucket's zero are padding: ignore them.)
-        let mut skip_pointers = Vec::with_capacity((self.max_upper + 1).div_ceil(SKIP_QUANTUM));
+        let mut skip_pointers = Vec::with_capacity(((max_upper) + 1).div_ceil(SKIP_QUANTUM));
         let mut zeros_count = 0;
         let (mut next_one, mut next_zero) = (0, 0);
 
@@ -437,7 +435,7 @@ impl EliasFanoBuilder {
                 next_one += SKIP_QUANTUM;
             }
             let zeros_in_word = WORD_BITS - ones_in_word;
-            while next_zero <= self.max_upper && next_zero < zeros_count + zeros_in_word {
+            while next_zero <= max_upper && next_zero < zeros_count + zeros_in_word {
                 // `next_zero - zeros_count < zeros_in_word <= 64`, so cannot truncate
                 #[expect(clippy::cast_possible_truncation)]
                 let bit = select_in_word(!word, (next_zero - zeros_count) as u32) as usize;
@@ -447,7 +445,7 @@ impl EliasFanoBuilder {
             zeros_count += zeros_in_word;
         }
         debug_assert_eq!(forward_pointers.len(), self.len.div_ceil(SKIP_QUANTUM));
-        debug_assert_eq!(skip_pointers.len(), (self.max_upper + 1).div_ceil(SKIP_QUANTUM));
+        debug_assert_eq!(skip_pointers.len(), (max_upper + 1).div_ceil(SKIP_QUANTUM));
 
         EliasFano {
             len: self.len,
