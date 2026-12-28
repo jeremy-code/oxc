@@ -326,15 +326,16 @@ impl Iterator for EliasFanoIterator<'_> {
     }
 }
 
+/// Builder for [`EliasFano`]. The Elias-Fano fields mirror those in [`EliasFano`]; see its
+/// documentation for their descriptions.
 pub struct EliasFanoBuilder {
-    // Needed for Elias-Fano
     len: usize,
     universe: u64,
     lower_bit_count: u32,
     lower_bits: BitVec,
     upper_bits: BitVec,
 
-    // iteration
+    // Iteration state used to incrementally build the bit vectors
     index: usize,
     upper_word: u64,
     upper_word_index: usize,
