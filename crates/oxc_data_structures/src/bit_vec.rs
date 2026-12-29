@@ -63,7 +63,11 @@ fn select_in_word_generic(word: u64, rank: u32) -> u32 {
 
     let step_8 = u64::from(rank) * ONES_STEP_8;
     let geq_step_8 = ((step_8 | MSBS_STEP_8).wrapping_sub(byte_sums)) & MSBS_STEP_8;
-    let place = geq_step_8.count_ones() * 8;
+    // This line differs from Folly's implementation; `count_ones()` defaults to ~12 instructions in
+    // x86-64 without native POPCNT. Instead, use line 3 of Algorithm 2 from Vigna 2008 (p.8). Since
+    // `(x >> 56) << 3` is equivalent to `(x >> 53) & ~7` for a `u64`, this is only 3 instructions.
+    #[expect(clippy::cast_possible_truncation)]
+    let place = (((geq_step_8 >> 7).wrapping_mul(ONES_STEP_8) >> 56) << 3) as u32;
     let byte_rank = u64::from(rank) - (((byte_sums << 8) >> place) & 0xFF);
 
     place
