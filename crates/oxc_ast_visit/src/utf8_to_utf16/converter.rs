@@ -145,9 +145,6 @@ impl<'t> Utf8ToUtf16Converter<'t> {
 
     /// Convert UTF-8 offset to UTF-16 where offset is outside of current range
     /// (either before it, or after it).
-    ///
-    /// We have 1 method for both cases, and branch here on before/after to keep `convert_offset`
-    /// as streamlined as possible.
     #[cold]
     #[inline(never)]
     fn convert_offset_slow(&mut self, offset: &mut u32) {
@@ -157,12 +154,7 @@ impl<'t> Utf8ToUtf16Converter<'t> {
         }
 
         let utf8_offset = *offset;
-        if utf8_offset < self.range_start_utf8 {
-            self.index.seek_range(&mut self.range, utf8_offset);
-        } else {
-            // Offset is after current range.
-            self.index.seek_range_forward(&mut self.range, utf8_offset);
-        }
+        self.index.seek_range(&mut self.range, utf8_offset);
         let shift = self.sync_range();
         *offset = utf8_offset - shift;
     }

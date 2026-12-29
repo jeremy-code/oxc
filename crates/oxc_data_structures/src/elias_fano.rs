@@ -346,27 +346,18 @@ impl EliasFano {
 
     #[expect(clippy::cast_possible_truncation)]
     #[inline]
-    fn advance_to_impl<const LOWER_BOUND: bool>(
-        &self,
-        cursor: &mut Cursor,
-        x: u32,
-        mut prev: u32,
-    ) -> (u32, Option<u32>) {
+    fn advance_to_impl(&self, cursor: &mut Cursor, x: u32, mut prev: u32) -> (u32, Option<u32>) {
+        // Most targets are only a few values ahead, so try those before skipping
+        const STEPS: usize = 4;
+
         if cursor.index >= self.len {
             return (prev, None);
         }
 
-        if LOWER_BOUND {
-            // Most targets are only a few values ahead, so try those before skipping
-            const STEPS: usize = 4;
-
-            for _ in 0..STEPS {
-                match self.next_at(cursor) {
-                    Some(value) if value <= x => prev = value,
-                    next => {
-                        return (prev, next);
-                    }
-                }
+        for _ in 0..STEPS {
+            match self.next_at(cursor) {
+                Some(value) if value <= x => prev = value,
+                next => return (prev, next),
             }
         }
 
@@ -386,25 +377,8 @@ impl EliasFano {
             let values_before_bucket = start - bucket;
             if values_before_bucket > cursor.index {
                 cursor.seek_from_position(self, values_before_bucket, start);
-
-                if LOWER_BOUND {
-                    // All skipped values are in earlier buckets.
-                    prev = prev.max((bucket as u32) << self.lower_bit_count);
-                } else {
-                    // Find the last set bit before `start` to recompute `prev` from the value it encodes.
-                    let mut ones = self.upper_bits.word(start / WORD_BITS)
-                        & !(u64::MAX << (start % WORD_BITS));
-                    let mut ones_index = start / WORD_BITS;
-                    while ones == 0 {
-                        ones_index -= 1;
-                        ones = self.upper_bits.word(ones_index);
-                    }
-                    let position =
-                        ones_index * WORD_BITS + (WORD_BITS - 1 - ones.leading_zeros() as usize);
-                    let index = values_before_bucket - 1;
-                    prev = (((position - index) as u32) << self.lower_bit_count)
-                        | self.lower(index) as u32;
-                }
+                // All skipped values are in earlier buckets
+                prev = prev.max((bucket as u32) << self.lower_bit_count);
             }
         }
 
@@ -412,38 +386,27 @@ impl EliasFano {
         loop {
             match self.next_at(cursor) {
                 Some(value) if value <= x => prev = value,
-                next => {
-                    return (prev, next);
-                }
+                next => return (prev, next),
             }
         }
     }
 
     /// Iterate `cursor` forward while current values `<= x`.
     ///
-    /// Returns `(last, next)` where `next > x` (or `None`, if it doesn't exist), and `last` is the
-    /// last value `<= x`, or `prev`. The cursor is left after `next`, as if returned by
+    /// Returns `(lower_bound, next)` where `next > x` (or `None`, if it doesn't exist), and
+    /// `lower_bound <= x`, or `prev`. The cursor is left after `next`, as if returned by
     /// [`next_at`](Self::next_at). `x` must be `>=` the last value the cursor returned, which the
     /// caller passes as `prev`.
     ///
     /// Equivalent to calling `next_at` until a value `> x`, but has the optimization that we skip
-    /// to `x`'s bucket using `skip_pointers`.
+    /// to `x`'s bucket using `skip_pointers`. Returning a lower bound, rather than the exact last
+    /// value `<= x`, avoids reading backwards after skipping.
     #[must_use]
     pub fn advance_to(&self, cursor: &mut Cursor, x: u32, prev: u32) -> (u32, Option<u32>) {
         // Work on a copy, so the cursor can stay in registers while stepping
+        // https://doc.rust-lang.org/nomicon/aliasing.html
         let mut local_cursor = *cursor;
-        let result = self.advance_to_impl::<false>(&mut local_cursor, x, prev);
-        *cursor = local_cursor;
-        result
-    }
-
-    /// Like [`advance_to`](Self::advance_to), but instead of the last value `<= x`, returns a lower
-    /// bound: a number which is `<= x`, and `>=` that value. This avoids reading backwards after
-    /// skipping.
-    #[must_use]
-    pub fn advance_past(&self, cursor: &mut Cursor, x: u32, prev: u32) -> (u32, Option<u32>) {
-        let mut local_cursor = *cursor;
-        let result = self.advance_to_impl::<true>(&mut local_cursor, x, prev);
+        let result = self.advance_to_impl(&mut local_cursor, x, prev);
         *cursor = local_cursor;
         result
     }
@@ -717,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn advance_past_matches_linear_scan() {
+    fn advance_to_matches_linear_scan() {
         let values: Vec<u32> = (0..600)
             .flat_map(|i| [i * 1024; 2])
             .chain((0..600).map(|i| 600 * 1024 + i * 3))
@@ -736,7 +699,7 @@ mod tests {
                 let last = if end == start { prev } else { values[end - 1] };
 
                 let mut cursor = elias_fano.cursor_from(start);
-                let (lower_bound, next) = elias_fano.advance_past(&mut cursor, x, prev);
+                let (lower_bound, next) = elias_fano.advance_to(&mut cursor, x, prev);
 
                 assert_eq!(next, values.get(end).copied(), "start={start}, x={x}");
                 assert!(last <= lower_bound && lower_bound <= x, "start={start}, x={x}");
@@ -748,7 +711,7 @@ mod tests {
 
     #[test]
     #[expect(clippy::cast_possible_truncation)]
-    fn advance_to_matches_linear_scan() {
+    fn advance_to_across_skip_pointers() {
         let values: Vec<u32> = (0..512).flat_map(|i| [i * 1024; 2]).collect();
         let elias_fano = EliasFano::from_sorted(&values);
         let starts = [0, 1, 2, 255, 256, 257, 511, 512, 513, 767, 1022, 1023, 1024];
@@ -779,9 +742,10 @@ mod tests {
                 let expected_next = values.get(end).copied();
 
                 let mut cursor = elias_fano.cursor_from(start);
-                let actual = elias_fano.advance_to(&mut cursor, x, prev);
+                let (lower_bound, next) = elias_fano.advance_to(&mut cursor, x, prev);
 
-                assert_eq!(actual, (expected_last, expected_next), "start={start}, x={x}");
+                assert_eq!(next, expected_next, "start={start}, x={x}");
+                assert!(expected_last <= lower_bound && lower_bound <= x, "start={start}, x={x}");
                 let expected_cursor_index = match expected_next {
                     Some(_) => end + 1,
                     None => end,
