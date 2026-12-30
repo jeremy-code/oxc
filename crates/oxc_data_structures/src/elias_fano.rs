@@ -468,6 +468,7 @@ impl Iterator for EliasFanoIterator<'_> {
 
 /// Builder for [`EliasFano`]. The Elias-Fano fields mirror those in [`EliasFano`]; see its
 /// documentation for their descriptions.
+#[derive(Default)]
 pub struct EliasFanoBuilder {
     len: usize,
     universe: u64,
@@ -486,6 +487,9 @@ pub struct EliasFanoBuilder {
 
 impl EliasFanoBuilder {
     pub fn new(len: usize, max_value: u32) -> Self {
+        if len == 0 {
+            return Self::default();
+        }
         let universe = u64::from(max_value) + 1;
         // `max(0, floor(log2(universe / len)))`
         let lower_bit_count = if universe <= (len as u64) {
@@ -602,7 +606,7 @@ impl EliasFanoBuilder {
 
 #[cfg(test)]
 mod tests {
-    use super::EliasFano;
+    use super::{EliasFano, EliasFanoBuilder};
 
     #[test]
     fn empty() {
@@ -816,5 +820,16 @@ mod tests {
 
         assert_eq!(elias_fano.advance_to(&mut cursor, 7, 7), (7, None));
         assert_eq!(cursor.index(), values.len());
+    }
+
+    #[test]
+    fn builder_empty() {
+        for max_value in [0, 1, u32::MAX] {
+            let elias_fano = EliasFanoBuilder::new(0, max_value).finish();
+            assert!(elias_fano.is_empty());
+            assert_eq!(elias_fano.len(), 0);
+            assert_eq!(elias_fano.rank(0), 0);
+            assert_eq!(elias_fano.rank(u32::MAX), 0);
+        }
     }
 }
