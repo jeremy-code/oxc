@@ -159,28 +159,8 @@ impl EliasFano {
     /// `position` and has `zeros_before` 0 bits before it. `index` must be `>= zeros_before`.
     #[inline]
     fn select_zero_after(&self, index: usize, position: usize, zeros_before: usize) -> usize {
-        // Gaps of up to this many 0 bits are iterated on by only clearing bits (i.e. not counting them)
-        const STEPS: usize = 16;
-
-        let mut k = index - zeros_before;
-        if k < STEPS {
-            let mut word_index = position / WORD_BITS;
-            let mut zeros =
-                !self.upper_bits.word(word_index) & (u64::MAX << (position % WORD_BITS));
-            loop {
-                while zeros == 0 {
-                    word_index += 1;
-                    zeros = !self.upper_bits.word(word_index);
-                }
-                if k == 0 {
-                    return word_index * WORD_BITS + zeros.trailing_zeros() as usize;
-                }
-                zeros &= zeros - 1;
-                k -= 1;
-            }
-        }
-        if index / SKIP_QUANTUM * SKIP_QUANTUM <= zeros_before {
-            self.upper_bits.select_zero_from(k, position)
+        if index / SKIP_QUANTUM == zeros_before / SKIP_QUANTUM {
+            self.upper_bits.select_zero_from(index - zeros_before, position)
         } else {
             self.select_zero(index)
         }
