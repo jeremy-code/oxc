@@ -128,11 +128,13 @@ impl Utf8ToUtf16 {
     }
 
     /// Convert a single UTF-16 offset back to UTF-8.
+    #[inline]
     pub fn convert_offset_back(&self, utf16_offset: &mut u32) {
         *utf16_offset = self.index.utf8_offset(*utf16_offset);
     }
 
     /// Convert [`Span`] from UTF-16 offsets to UTF-8 offsets.
+    #[inline]
     pub fn convert_span_back(&self, span: &mut Span) {
         self.convert_offset_back(&mut span.start);
         self.convert_offset_back(&mut span.end);

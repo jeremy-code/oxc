@@ -437,12 +437,7 @@ impl EliasFanoBuilder {
             lower_bit_count,
             lower_bits,
             upper_bits,
-            index: 0,
-            upper_word: 0,
-            upper_word_index: 0,
-            lower_word: 0,
-            lower_word_bits: 0,
-            lower_word_index: 0,
+            ..Self::default()
         }
     }
 
