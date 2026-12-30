@@ -12,7 +12,7 @@ use crate::bit_vec::{BitVec, WORD_BITS, select_in_word};
 
 /// Distance between pointers or stride. Described in Vigna 2012 as quantum `q`. Lower values make
 /// `select` and `rank` faster, but use more memory.
-pub const SKIP_QUANTUM: usize = 256;
+const SKIP_QUANTUM: usize = 256;
 
 /// Max number of lower bits stored per value, `ℓ`. Ensures `1 << lower_bit_count` is valid.
 const MAX_LOWER_BIT_COUNT: u32 = u32::BITS - 1;
@@ -202,6 +202,7 @@ impl EliasFano {
     /// Get the number of leading values such that `pred(value, index)` is `true`. Uses binary
     /// search in skip pointers, then skips words until it finds one such that `pred` returns
     /// `false` on its last element. Then, finds the partition point in that word.
+    #[inline]
     pub(crate) fn partition_point_by_index(&self, pred: impl Fn(u32, usize) -> bool) -> usize {
         let (mut low, mut high) = (0, self.len.div_ceil(SKIP_QUANTUM));
         while low < high {
