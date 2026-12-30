@@ -31,22 +31,6 @@ pub struct NonAsciiIndex {
     last_non_ascii_end: u32,
 }
 
-/// Position of the last lead byte of a non-ASCII character in `block`.
-#[inline]
-fn last_non_ascii_lead_index(block: &[u8]) -> Option<usize> {
-    let (head, word_chunks) = block.as_rchunks::<8>();
-    for (i, &word_chunk) in word_chunks.iter().enumerate().rev() {
-        let word = u64::from_le_bytes(word_chunk);
-        // Lead non-ASCII UTF-8 bytes start with 0b11. Ignore the continuation bytes.
-        let leads = word & (word << 1) & 0x8080_8080_8080_8080;
-        if leads != 0 {
-            // Looking for the last lead; hence, (8 - 1) - (leads.leading_zeros() / 8)
-            return Some(head.len() + i * 8 + 7 - (leads.leading_zeros() / 8) as usize);
-        }
-    }
-    head.iter().rposition(|&b| b >= 0xC0)
-}
-
 /// Number of deltas in a block: 1 for each lead byte `>= 0xC0` (starts with 0b11, non-ASCII
 /// character), plus 1 more if it's `>= 0xE0` (starts with 0b111, 3- or 4-byte character).
 #[inline]
@@ -135,7 +119,7 @@ impl NonAsciiIndex {
         let last_block_start = last_block_index as usize * BLOCK_SIZE;
         let last_block_end = (last_block_start + BLOCK_SIZE).min(bytes.len());
         let last_lead = last_block_start
-            + last_non_ascii_lead_index(&bytes[last_block_start..last_block_end]).unwrap();
+            + bytes[last_block_start..last_block_end].iter().rposition(|&b| b >= 0xC0).unwrap();
 
         #[expect(clippy::cast_possible_truncation)] // Checked by assertion above
         let last_delta =
@@ -352,7 +336,7 @@ impl NonAsciiIndex {
     pub fn seek_range_forward(&self, state: &mut RangeState, utf8_offset: u32) {
         let end = state.end();
         if end != u32::MAX {
-            let range = self.utf8_to_utf16_deltas.advance_past(
+            let range = self.utf8_to_utf16_deltas.advance_to(
                 &mut state.utf8_to_utf16_deltas,
                 utf8_offset,
                 end,
