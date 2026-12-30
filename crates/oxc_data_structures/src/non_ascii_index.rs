@@ -31,34 +31,26 @@ pub struct NonAsciiIndex {
     last_non_ascii_end: u32,
 }
 
-/// Position of the last lead byte of a non-ASCII character in `bytes`.
+/// Position of the last lead byte of a non-ASCII character in `block`.
 #[inline]
-fn last_non_ascii_lead_index(bytes: &[u8]) -> Option<usize> {
-    let last_non_ascii_lead_in_block = |block: &[u8]| {
-        let (head, word_chunks) = block.as_rchunks::<8>();
-        for (i, &word_chunk) in word_chunks.iter().enumerate().rev() {
-            let word = u64::from_le_bytes(word_chunk);
-            // Lead non-ASCII UTF-8 bytes start with 0b11. Ignore the continuation bytes.
-            let leads = word & (word << 1) & 0x8080_8080_8080_8080;
-            if leads != 0 {
-                // Looking for the last lead; hence, (8 - 1) - (leads.leading_zeros() / 8)
-                return Some(head.len() + i * 8 + 7 - (leads.leading_zeros() / 8) as usize);
-            }
+fn last_non_ascii_lead_index(block: &[u8]) -> Option<usize> {
+    let (head, word_chunks) = block.as_rchunks::<8>();
+    for (i, &word_chunk) in word_chunks.iter().enumerate().rev() {
+        let word = u64::from_le_bytes(word_chunk);
+        // Lead non-ASCII UTF-8 bytes start with 0b11. Ignore the continuation bytes.
+        let leads = word & (word << 1) & 0x8080_8080_8080_8080;
+        if leads != 0 {
+            // Looking for the last lead; hence, (8 - 1) - (leads.leading_zeros() / 8)
+            return Some(head.len() + i * 8 + 7 - (leads.leading_zeros() / 8) as usize);
         }
-        head.iter().rposition(|&b| b >= 0xC0)
-    };
-    bytes
-        .chunks(BLOCK_SIZE) // `is_ascii` is SIMD accelerated; hence, splitting into blocks
-        .enumerate()
-        .filter(|(_, block)| !block.is_ascii())
-        .rev()
-        .find_map(|(i, block)| last_non_ascii_lead_in_block(block).map(|pos| i * BLOCK_SIZE + pos))
+    }
+    head.iter().rposition(|&b| b >= 0xC0)
 }
 
-/// Number of deltas: 1 for each lead byte `>= 0xC0` (starts with 0b11, non-ASCII character), plus 1
-/// more if it's `>= 0xE0` (starts with 0b111, 3- or 4-byte character).
+/// Number of deltas in a block: 1 for each lead byte `>= 0xC0` (starts with 0b11, non-ASCII
+/// character), plus 1 more if it's `>= 0xE0` (starts with 0b111, 3- or 4-byte character).
 #[inline]
-fn count_deltas(source_bytes: &[u8]) -> usize {
+fn count_deltas(block: &[u8]) -> usize {
     // Since `chunk` is at most 256 bytes of UTF-8, a `u8` can't overflow here. The worst case is
     // 3-byte UTF-8 character, which has a delta of two. Hence, the max total is 84 3-byte
     // characters and 1 4-byte character, or 169 deltas, which is under `u8::MAX`.
@@ -66,14 +58,8 @@ fn count_deltas(source_bytes: &[u8]) -> usize {
         chunk.iter().map(|&b| u8::from(b >= 0xC0) + u8::from(b >= 0xE0)).sum::<u8>().into()
     };
 
-    source_bytes
-        .chunks(512)
-        .filter(|block| !block.is_ascii()) // skip ASCII-only blocks
-        .map(|block| {
-            let (chunks, tail) = block.as_chunks::<256>();
-            chunks.iter().map(|chunk| total_deltas(chunk)).sum::<usize>() + total_deltas(tail)
-        })
-        .sum()
+    let (chunks, tail) = block.as_chunks::<256>();
+    chunks.iter().map(|chunk| total_deltas(chunk)).sum::<usize>() + total_deltas(tail)
 }
 
 /// Push the UTF-8 to UTF-16 deltas for the lead bytes in `word`, which is 8 bytes of the source
@@ -121,7 +107,22 @@ impl NonAsciiIndex {
             "source text too long"
         );
 
-        let Some(last_lead) = last_non_ascii_lead_index(bytes) else {
+        let mut non_ascii_blocks: Vec<u32> = Vec::new();
+        let mut delta_count = 0usize;
+        for (block_index, block) in bytes.chunks(BLOCK_SIZE).enumerate() {
+            // `is_ascii` is SIMD accelerated; hence, splitting into blocks
+            if block.is_ascii() {
+                continue;
+            }
+            let deltas_in_block = count_deltas(block);
+            if deltas_in_block > 0 {
+                delta_count += deltas_in_block;
+                #[expect(clippy::cast_possible_truncation)] // Checked by assertion above
+                non_ascii_blocks.push(block_index as u32);
+            }
+        }
+
+        let Some(&last_block_index) = non_ascii_blocks.last() else {
             return Self {
                 trimmed_prefix,
                 utf8_to_utf16_deltas: EliasFano::default(),
@@ -130,19 +131,23 @@ impl NonAsciiIndex {
                 last_non_ascii_end: 0,
             };
         };
+
+        let last_block_start = last_block_index as usize * BLOCK_SIZE;
+        let last_block_end = (last_block_start + BLOCK_SIZE).min(bytes.len());
+        let last_lead = last_block_start
+            + last_non_ascii_lead_index(&bytes[last_block_start..last_block_end]).unwrap();
+
         #[expect(clippy::cast_possible_truncation)] // Checked by assertion above
         let last_delta =
             last_lead as u32 + 2 + u32::from(bytes[last_lead] >= 0xE0) + trimmed_prefix;
-        let mut utf8_to_utf16_deltas_builder =
-            EliasFanoBuilder::new(count_deltas(bytes), last_delta);
+        let mut utf8_to_utf16_deltas_builder = EliasFanoBuilder::new(delta_count, last_delta);
 
-        for (block_index, block) in bytes.chunks(BLOCK_SIZE).enumerate() {
-            if block.is_ascii() {
-                continue;
-            }
+        for &block_index in &non_ascii_blocks {
+            let byte_start = block_index as usize * BLOCK_SIZE;
+            let block = &bytes[byte_start..(byte_start + BLOCK_SIZE).min(bytes.len())];
 
             #[expect(clippy::cast_possible_truncation)] // Checked by assertion above
-            let block_start = (block_index * BLOCK_SIZE) as u32 + trimmed_prefix;
+            let block_start = byte_start as u32 + trimmed_prefix;
 
             let (words, tail) = block.as_chunks::<8>();
 
@@ -170,6 +175,9 @@ impl NonAsciiIndex {
             }
         }
 
+        // `non_ascii_blocks` no longer needed and `EliasFanoBuilder::finish` creates skip/forward
+        // pointers; drop to reduce peak memory usage.
+        drop(non_ascii_blocks);
         let utf8_to_utf16_deltas = utf8_to_utf16_deltas_builder.finish();
 
         #[expect(clippy::cast_possible_truncation)] // Checked by assertion above
@@ -480,6 +488,15 @@ mod tests {
                 assert_eq!(index.utf8_offset(utf16_offset), expected, "{source} {utf16_offset}");
             }
         }
+    }
+
+    #[test]
+    fn non_ascii_straddling_block_boundary() {
+        // 3-byte char starting at byte 511 so its continuation bytes land in the next 512-byte
+        // block, which has no lead bytes of its own.
+        let source = format!("{}€{}", "a".repeat(BLOCK_SIZE - 1), "b".repeat(BLOCK_SIZE));
+        assert_offsets(&source, 0);
+        assert_offsets(&source, 3);
     }
 
     #[test]
