@@ -81,13 +81,18 @@ pub const WORD_BITS: usize = u64::BITS as usize;
 #[derive(Default, Debug, Clone)]
 pub struct BitVec {
     words: Box<[u64]>,
+    #[cfg(test)]
     len: usize,
 }
 
 impl BitVec {
     /// Create a [`BitVec`] of `len` zero bits.
     pub fn new(len: usize) -> Self {
-        Self { words: vec![0; len.div_ceil(WORD_BITS)].into_boxed_slice(), len }
+        Self {
+            words: vec![0; len.div_ceil(WORD_BITS)].into_boxed_slice(),
+            #[cfg(test)]
+            len,
+        }
     }
 
     /// Number of bits.
@@ -135,6 +140,7 @@ impl BitVec {
     #[inline]
     pub fn get_bits(&self, pos: usize, width: usize) -> u64 {
         debug_assert!(width <= WORD_BITS);
+        #[cfg(test)]
         debug_assert!(pos + width <= self.len);
         if width == 0 {
             return 0;
