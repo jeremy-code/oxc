@@ -67,7 +67,6 @@ fn select_in_word_generic(word: u64, rank: u32) -> u32 {
     // This line differs from Folly's implementation; `count_ones()` defaults to ~12 instructions in
     // x86-64 without native POPCNT. Instead, use line 3 of Algorithm 2 from Vigna 2008 (p.8).
     // https://godbolt.org/z/8r7jzf5n1
-    #[expect(clippy::cast_possible_truncation)]
     let place = (((geq_step_8 >> 7).wrapping_mul(ONES_STEP_8) >> 53) & !7) as u32;
     let byte_rank = u64::from(rank) - (((byte_sums << 8) >> place) & 0xFF);
 
