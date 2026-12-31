@@ -15,7 +15,7 @@ use oxc_span::{GetSpan, SPAN};
 use oxc_str::static_ident;
 use oxc_syntax::{
     identifier::is_identifier_name_patched,
-    operator::{BinaryOperator, UnaryOperator},
+    operator::{BinaryOperator, UnaryOperator, UpdateOperator},
     precedence::GetPrecedence,
 };
 
@@ -233,7 +233,19 @@ impl<'a> PeepholeOptimizations {
         arrow_expr: &mut ArrowFunctionExpression<'a>,
         ctx: &mut TraverseCtx<'a>,
     ) {
-        if let Some(body) = arrow_expr.get_function_body_mut()
+        if let ArrowFunctionBody::UnaryExpression(unary) = &mut arrow_expr.body
+            && unary.operator == UnaryOperator::Void
+        {
+            let span = unary.span;
+            arrow_expr.body = if unary.argument.is_number_0() {
+                ArrowFunctionBody::new_function_body(span, [], [], ctx)
+            } else {
+                let value = unary.argument.take_in(ctx);
+                let stmt = Statement::new_expression_statement(value.span(), value, ctx);
+                ArrowFunctionBody::new_function_body(span, [], [stmt], ctx)
+            };
+            ctx.notice_change();
+        } else if let Some(body) = arrow_expr.get_function_body_mut()
             && body.directives.is_empty()
             && body.statements.len() == 1
             && let Statement::ReturnStatement(return_statement) = &mut body.statements[0]
@@ -730,7 +742,7 @@ impl<'a> PeepholeOptimizations {
         let SimpleAssignmentTarget::AssignmentTargetIdentifier(updated) = &update.argument else {
             return;
         };
-        if updated.name != index.name {
+        if update.operator != UpdateOperator::Increment || updated.name != index.name {
             return;
         }
 
@@ -752,6 +764,11 @@ impl<'a> PeepholeOptimizations {
         let Some(ForStatementInit::VariableDeclaration(var_init)) = &mut for_stmt.init else {
             return;
         };
+        // A const index throws on update. A using declaration additionally
+        // performs resource acquisition before the first iteration.
+        if !matches!(var_init.kind, VariableDeclarationKind::Var | VariableDeclarationKind::Let) {
+            return;
+        }
         let leading_var_count = if var_init.kind.is_var() {
             var_init.declarations.iter().take_while(|decl| decl.init.is_none()).count()
         } else {
